@@ -1,0 +1,24 @@
+#!/bin/sh
+# cla-hook -- Claude Code SessionStart hook for cla.
+# Reads the hook JSON on stdin and records its session_id in
+#   $CLA_ROOT/.claude_shared/last/$CLA_TERM_ID
+# (CLA_TERM_ID is exported per shell by cla.zsh), so "cla to" can hand over the
+# exact conversation of this terminal.  Prints nothing and always exits 0: a
+# missing jq, garbage input, a missing/odd CLA_TERM_ID or an unwritable dir are
+# all silently ignored, so it can never disturb a Claude session.
+# CLA_ROOT defaults to $HOME.
+
+root=${CLA_ROOT:-$HOME}
+root=${root%/}
+
+case ${CLA_TERM_ID-} in ''|*[!0-9]*) exit 0 ;; esac
+[ -t 0 ] && exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+
+sid=$(jq -r 'if type == "object" then (.session_id // empty | tostring) else empty end' 2>/dev/null) || exit 0
+case $sid in ''|*[!A-Za-z0-9._-]*) exit 0 ;; esac
+
+dir=$root/.claude_shared/last
+mkdir -p "$dir" 2>/dev/null || exit 0
+printf '%s\n' "$sid" >"$dir/$CLA_TERM_ID" 2>/dev/null
+exit 0
