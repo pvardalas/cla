@@ -9,7 +9,7 @@
 # Sourcing exports CLAUDE_CONFIG_DIR from .claude_shared/default (only when it is
 # unset), registers completion, and touches no symlink and prints nothing.
 
-# Sharing tiers.  Keep these two arrays identical to the ones in migrate.sh.
+# Sharing tiers.  Keep these two arrays identical to the ones in cla.bash and migrate.sh.
 #   CORE   always shared.
 #   CONFIG shared unless the account dir contains the marker file .cla-own-config.
 # Never shared: .credentials.json, .claude.json, sessions, history.jsonl, daemon

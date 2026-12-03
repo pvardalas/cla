@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # migrate.sh -- one-time migration of Claude Code account dirs to the shared
-# layout used by cla.zsh.
+# layout used by cla.zsh / cla.bash.
 #
 #   migrate.sh            dry run: print every action, change nothing
 #   migrate.sh --apply    do it
 #
 # CLA_ROOT (default $HOME) is the directory holding .claude_<name> account dirs.
+# CLA_SHELL (zsh or bash; default: the name of $SHELL) picks the rc file that
+# step 6 edits: ~/.zshrc or ~/.bashrc.  Any other shell: step 6 is skipped.
 # CLA_SKIP_PROC_CHECK=1 skips the running-claude check (sandbox tests only).
 #
 # How it runs: a silent rehearsal pass (same code, nothing executed) first.  It
@@ -18,7 +20,7 @@ set -o errtrace
 export LC_ALL=C
 shopt -s nullglob
 
-# Sharing tiers.  Keep these two arrays identical to the ones in cla.zsh.
+# Sharing tiers.  Keep these two arrays identical to the ones in cla.zsh and cla.bash.
 #   CORE   always shared.
 #   CONFIG shared unless the account dir contains the marker file .cla-own-config.
 CLA_CORE=(projects file-history)
@@ -27,6 +29,15 @@ CLA_CONFIG=(settings.json CLAUDE.md RTK.md skills plugins keybindings.json agent
 ROOT=${CLA_ROOT:-$HOME}
 [[ $ROOT == / ]] || ROOT=${ROOT%/}
 SHARED="$ROOT/.claude_shared"
+
+# Shell whose rc file step 6 edits.
+RC_SH=${CLA_SHELL:-${SHELL:-}}
+RC_SH=${RC_SH##*/}
+case $RC_SH in
+  zsh)  RC_FILE="$ROOT/.zshrc" ;;
+  bash) RC_FILE="$ROOT/.bashrc" ;;
+  *)    RC_SH="" RC_FILE="" ;;
+esac
 
 APPLY=0
 DRY=1          # 1: nothing is executed
@@ -93,15 +104,15 @@ act_rmdir() {
 }
 
 write_default()        { printf '%s\n' "$1" >"$2"; }
-zshrc_comment_out() {
+rc_comment_out() {
   sed -i --follow-symlinks -E \
     -e 's/^(alias switch_[A-Za-z0-9_-]+=.*CLAUDE_CONFIG_DIR.*)$/# [cla] \1/' \
     -e 's/^(switch_[A-Za-z0-9_-]+[[:space:]]*)$/# [cla] \1/' -- "$1"
 }
-zshrc_append_source() {
+rc_append_source() {  # rc_append_source <rc file> <zsh|bash>
   if [[ -s $1 && -n $(tail -c 1 -- "$1") ]]; then printf '\n' >>"$1"; fi
-  # shellcheck disable=SC2016  # $HOME must stay literal in .zshrc
-  printf '%s\n' 'source "$HOME/.local/share/cla/cla.zsh"' >>"$1"
+  # shellcheck disable=SC2016  # $HOME must stay literal in the rc file
+  printf 'source "$HOME/.local/share/cla/cla.%s"\n' "$2" >>"$1"
 }
 
 # ensure_dir <path> [mode]: mkdir -p once; a virtual record in dry/rehearsal.
@@ -279,7 +290,7 @@ step_backup() {
       if [[ -f $p ]] && ! is_link_to "$p" "$SHARED/$item"; then act cp -pL -- "$p" "$BACKUP/$a/$item"; fi
     done
   done
-  if [[ -f $ROOT/.zshrc ]]; then act cp -pL -- "$ROOT/.zshrc" "$BACKUP/zshrc"; fi
+  if [[ -n $RC_FILE && -f $RC_FILE ]]; then act cp -pL -- "$RC_FILE" "$BACKUP/${RC_FILE##*/.}"; fi
 }
 
 # ----------------------------------------------------- 2, 3: merge CORE trees
@@ -624,21 +635,26 @@ step_strays() {
   done
 }
 
-# ---------------------------------------------------------------- 6: .zshrc
+# ------------------------------------------------- 6: shell rc file
 
-step_zshrc() {
-  local z="$ROOT/.zshrc" hits m
+step_rc() {
+  local z=$RC_FILE hits m
   local re1='^alias switch_[A-Za-z0-9_-]+=.*CLAUDE_CONFIG_DIR' re2='^switch_[A-Za-z0-9_-]+[[:space:]]*$'
+  if [[ -z $z ]]; then
+    say "== step 6: shell rc file"
+    say "  login shell is neither zsh nor bash (set CLA_SHELL=zsh|bash to choose); skipped"
+    return 0
+  fi
   say "== step 6: $z"
   if [[ ! -f $z ]]; then say "  not found, skipped"; return 0; fi
   hits=$(grep -nE -e "$re1" -e "$re2" -- "$z" || true)
   if [[ -n $hits ]]; then
     while IFS= read -r m; do say "  comment out  $m"; done <<<"$hits"
-    act zshrc_comment_out "$z"
+    act rc_comment_out "$z"
   fi
-  if ! grep -Eq -- '^[[:space:]]*(source|\.)[[:space:]]+.*cla/cla\.zsh' "$z"; then
-    say "  append the source line for cla.zsh"
-    act zshrc_append_source "$z"
+  if ! grep -Eq -- "^[[:space:]]*(source|\\.)[[:space:]]+.*cla/cla\\.$RC_SH" "$z"; then
+    say "  append the source line for cla.$RC_SH"
+    act rc_append_source "$z" "$RC_SH"
   fi
 }
 
@@ -727,7 +743,7 @@ run_all() {
   step_merge_core
   step_config
   step_strays
-  step_zshrc
+  step_rc
   step_default
 }
 
@@ -736,7 +752,8 @@ usage() {
 usage: migrate.sh [--apply]
   (no flag)  dry run: print every action, change nothing
   --apply    perform the migration (backup first)
-env: CLA_ROOT (default $HOME), CLA_SKIP_PROC_CHECK=1 (sandbox tests only)
+env: CLA_ROOT (default $HOME), CLA_SHELL=zsh|bash (rc file to edit; default from $SHELL),
+     CLA_SKIP_PROC_CHECK=1 (sandbox tests only)
 EOF
 }
 
@@ -791,7 +808,7 @@ main() {
   if (( APPLY )); then
     say "  backup: $BACKUP   (log: $BACKUP/migrate.log)"
     if (( T_CONF )); then say "  conflicting copies were kept under $SHARED/conflicts/"; fi
-    say "  $NMUT actions executed. Open a new shell (or: source ~/.zshrc), then run: cla doctor"
+    say "  $NMUT actions executed. Open a new shell, then run: cla doctor"
   else
     say "  $NMUT actions would be executed; nothing was changed."
   fi
